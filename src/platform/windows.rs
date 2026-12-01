@@ -2934,6 +2934,11 @@ fn read_clipboard_unicode_text() -> Option<String> {
     None
 }
 
+/// Cmd-click for links is macOS only.
+pub fn command_key_held() -> bool {
+    false
+}
+
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     let operation = wide_null("open");
     let url = wide_null(url);

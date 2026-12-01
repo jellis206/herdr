@@ -690,6 +690,23 @@ pub fn clipboard_text_matches(_bytes: &[u8]) -> Option<bool> {
     None
 }
 
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    #[link_name = "CGEventSourceFlagsState"]
+    fn cg_event_source_flags_state(state_id: i32) -> u64;
+}
+
+/// Whether Cmd is down right now. Terminal mouse reports cannot carry Cmd, so
+/// link clicks ask the system instead. Tests always get `false`, so a key held
+/// during a test run cannot change the result.
+pub fn command_key_held() -> bool {
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const FLAG_MASK_COMMAND: u64 = 0x0010_0000;
+    // SAFETY: takes a plain enum value and returns a bitmask; no pointers.
+    !cfg!(test)
+        && unsafe { cg_event_source_flags_state(COMBINED_SESSION_STATE) } & FLAG_MASK_COMMAND != 0
+}
+
 pub fn open_url(url: &str) -> std::io::Result<Option<std::process::Child>> {
     Command::new("open")
         .arg(url)
