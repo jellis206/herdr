@@ -30,6 +30,11 @@ pub(super) struct LinkHover {
     resolved: bool,
 }
 
+/// Ctrl from the mouse report, or Cmd on macOS.
+pub(super) fn link_modifier_held(modifiers: KeyModifiers) -> bool {
+    modifiers.contains(KeyModifiers::CONTROL) || crate::platform::command_key_held()
+}
+
 impl ClientShellState {
     pub(super) fn clear_link_hover(&mut self) -> bool {
         self.link_hover
@@ -80,7 +85,7 @@ impl ClientShellState {
 
     pub(super) fn update_link_hover(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
         if mouse.kind != MouseEventKind::Moved
-            || !mouse.modifiers.contains(KeyModifiers::CONTROL)
+            || !link_modifier_held(mouse.modifiers)
             || !self.link_hover_allowed()
         {
             outcome.repaint |= self.clear_link_hover();

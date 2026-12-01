@@ -950,9 +950,7 @@ impl ClientShellState {
             && self.overlay.is_none()
             && self.mode == ClientShellMode::Terminal
             && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-            && mouse
-                .modifiers
-                .contains(crossterm::event::KeyModifiers::CONTROL)
+            && super::link_hover::link_modifier_held(mouse.modifiers)
         {
             if let Some(hit) = self
                 .hits
