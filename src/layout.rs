@@ -378,14 +378,18 @@ pub fn find_in_direction(
             .iter()
             .filter(|p| p.id != focused.id)
             .map(|p| (p.id, p.rect)),
+        |_| None,
     )
 }
 
 /// Nearest candidate rect in `direction` from `fr`, keyed by caller-owned ids.
+/// Among equally near candidates, the lowest `recency` rank wins (most recently
+/// focused first, `None` last), so a walk returns to the pane it came from.
 pub fn nearest_in_direction<T>(
     fr: Rect,
     direction: NavDirection,
     candidates: impl IntoIterator<Item = (T, Rect)>,
+    recency: impl Fn(&T) -> Option<usize>,
 ) -> Option<T> {
     candidates
         .into_iter()
@@ -407,7 +411,7 @@ pub fn nearest_in_direction<T>(
                 }
             }
         })
-        .min_by_key(|(index, (_, r))| {
+        .min_by_key(|(index, (id, r))| {
             let r = *r;
             let edge_distance = match direction {
                 NavDirection::Left => fr.x.saturating_sub(r.x + r.width),
@@ -431,7 +435,14 @@ pub fn nearest_in_direction<T>(
                     range_center_distance(r.x, r.width, fr.x, fr.width)
                 }
             };
-            (edge_distance, Reverse(overlap), center_distance, *index)
+            let recency = recency(id).unwrap_or(usize::MAX);
+            (
+                edge_distance,
+                recency,
+                Reverse(overlap),
+                center_distance,
+                *index,
+            )
         })
         .map(|(_, (id, _))| id)
 }

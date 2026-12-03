@@ -16,7 +16,8 @@ pub(super) enum SidebarSection {
 
 impl ClientShellState {
     /// Directional focus found no pane in `direction`: enter the sidebar on a
-    /// horizontal edge when it is visible, otherwise wrap to the far side.
+    /// horizontal edge, otherwise wrap to the far side. A collapsed or hidden
+    /// sidebar opens while focus is in it and folds again on the way out.
     pub(crate) fn receive_focus_edge(
         &mut self,
         endpoint_id: &ClientEndpointId,
@@ -38,6 +39,11 @@ impl ClientShellState {
             self.reveal_navigation_workspace = true;
             self.sidebar_section = Some(SidebarSection::Spaces);
             self.sidebar_restore_pane_id = None;
+            if self.sidebar_collapsed {
+                self.sidebar_collapsed = false;
+                self.sidebar_peek = true;
+                self.relayout_sidebar(&mut outcome);
+            }
             outcome.repaint = true;
         } else {
             self.focus_farthest_pane(crate::layout::opposite_direction(direction), &mut outcome);
@@ -57,14 +63,29 @@ impl ClientShellState {
     }
 
     fn sidebar_focusable(&self) -> bool {
-        !self.sidebar_collapsed
-            && self.last_composed_size.is_some_and(|(cols, rows)| {
-                let layout = self.layout(cols, rows);
-                layout.sidebar.width > 0 && layout.mobile_header.is_empty()
-            })
+        self.last_composed_size.is_some() && !self.mobile_layout_active()
     }
 
-    /// Focus the last pane reached walking `direction` from the focused pane.
+    /// Fold a peeked sidebar back once keyboard focus has left it, whichever
+    /// path left Navigate mode.
+    pub(super) fn end_sidebar_peek(&mut self, outcome: &mut ClientShellInput) {
+        if !self.sidebar_peek || self.sidebar_focus_active() {
+            return;
+        }
+        self.sidebar_peek = false;
+        self.sidebar_collapsed = true;
+        self.relayout_sidebar(outcome);
+    }
+
+    fn relayout_sidebar(&mut self, outcome: &mut ClientShellInput) {
+        self.reveal_navigation_workspace = true;
+        self.invalidate_pane_surface();
+        outcome.repaint = true;
+        outcome.resize = true;
+    }
+
+    /// Focus the last pane reached walking `direction` from the focused pane,
+    /// preferring the most recently focused pane wherever the walk could branch.
     fn focus_farthest_pane(&mut self, direction: NavDirection, outcome: &mut ClientShellInput) {
         let Some(focused) = self
             .snapshot
@@ -82,10 +103,16 @@ impl ClientShellState {
         let Some(mut current) = surface.panes.iter().find(|pane| pane.pane_id == focused) else {
             return;
         };
+        let recency = |pane: &&crate::protocol::PaneSurfacePane| {
+            self.pane_focus_history
+                .iter()
+                .position(|pane_id| pane_id == &pane.pane_id)
+        };
         // Each step moves strictly in `direction`; the bound guards degenerate rects.
         for _ in 0..surface.panes.len() {
             let candidates = surface.panes.iter().map(|pane| (pane, rect(pane)));
-            match crate::layout::nearest_in_direction(rect(current), direction, candidates) {
+            match crate::layout::nearest_in_direction(rect(current), direction, candidates, recency)
+            {
                 Some(next) => current = next,
                 None => break,
             }
@@ -122,10 +149,9 @@ impl ClientShellState {
             // leftmost pane, ctrl+h wraps around to the rightmost one. A
             // previewed agent keeps focus; so does a space whose preview has
             // not landed yet, since its pane geometry is still unknown.
+            // Walk before leaving: folding a peeked sidebar drops the pane geometry.
             KeyCode::Char(side @ ('l' | 'h')) if ctrl => {
-                let settled = !agents && self.space_preview_settled();
-                self.leave_sidebar(outcome);
-                if settled {
+                if !agents && self.space_preview_settled() {
                     let toward = if side == 'l' {
                         NavDirection::Left
                     } else {
@@ -133,6 +159,7 @@ impl ClientShellState {
                     };
                     self.focus_farthest_pane(toward, outcome);
                 }
+                self.leave_sidebar(outcome);
             }
             KeyCode::Char('j') | KeyCode::Down if agents => self.move_sidebar_agent(1, outcome),
             KeyCode::Char('k') | KeyCode::Up if agents => self.move_sidebar_agent(-1, outcome),
@@ -163,6 +190,7 @@ impl ClientShellState {
         self.sidebar_section = None;
         self.sidebar_restore_pane_id = None;
         outcome.repaint = true;
+        self.end_sidebar_peek(outcome);
     }
 
     /// Leave without keeping the preview: refocus the pane we started from.

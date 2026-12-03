@@ -55,7 +55,7 @@ impl ClientShellState {
                 .then_some(self.sidebar_section_split),
             sidebar_collapsed: self
                 .sidebar_collapsed_manual
-                .then_some(self.sidebar_collapsed),
+                .then_some(self.sidebar_collapsed || self.sidebar_peek),
             agent_panel_sort: self
                 .agent_panel_sort_manual
                 .then_some(self.config.agent_panel_sort),

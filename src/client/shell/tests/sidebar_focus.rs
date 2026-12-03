@@ -113,14 +113,47 @@ fn vertical_edge_wraps_within_the_column() {
 }
 
 #[test]
-fn collapsed_sidebar_wraps_horizontally() {
-    let mut state = sidebar_state("pane_2");
+fn collapsed_sidebar_opens_while_focused_and_folds_on_the_way_out() {
+    for leave in [CTRL_H, CTRL_L, b"\x1b".as_slice()] {
+        let mut state = sidebar_state("pane_2");
+        state.sidebar_collapsed = true;
+        let outcome = edge(&mut state, PaneDirection::Right);
+        assert!(outcome.actions.is_empty());
+        assert!(outcome.resize);
+        assert_eq!(state.mode, ClientShellMode::Navigate);
+        assert!(!state.sidebar_collapsed);
+
+        let outcome = state.handle_input_bytes(leave);
+        assert_eq!(state.mode, ClientShellMode::Terminal);
+        assert!(outcome.resize);
+        assert!(state.sidebar_collapsed);
+        assert!(!state.sidebar_peek);
+    }
+}
+
+#[test]
+fn a_peeked_sidebar_folds_however_navigate_mode_ends() {
+    let mut state = sidebar_state("pane_1");
     state.sidebar_collapsed = true;
-    assert_eq!(
-        focused_panes(&edge(&mut state, PaneDirection::Right)),
-        ["pane_1"]
-    );
+    edge(&mut state, PaneDirection::Left);
+    // Enter on a space accepts it through the workspace picker path.
+    state.handle_input_bytes(b"\r");
     assert_eq!(state.mode, ClientShellMode::Terminal);
+    assert!(state.sidebar_collapsed);
+}
+
+#[test]
+fn wrapping_back_returns_to_the_pane_focus_came_from() {
+    // pane_3 (bottom right) wraps right into the sidebar's far side, pane_1.
+    let mut state = sidebar_state("pane_3");
+    let mut projected = state.snapshot.as_deref().unwrap().clone();
+    projected.focused_pane_id = Some("pane_1".into());
+    projected.revision += 1;
+    state.set_snapshot(Box::new(projected));
+
+    // Back out of pane_1 to the right column: the bottom pane, not the top one.
+    edge(&mut state, PaneDirection::Left);
+    assert_eq!(focused_panes(&state.handle_input_bytes(CTRL_H)), ["pane_3"]);
 }
 
 #[test]

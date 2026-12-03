@@ -372,6 +372,7 @@ impl ClientShellState {
             self.reconcile_input_source();
         }
         outcome.repaint |= self.resume_mobile_switcher_if_ready();
+        self.end_sidebar_peek(&mut outcome);
         outcome
     }
 

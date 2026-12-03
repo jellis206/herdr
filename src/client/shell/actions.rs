@@ -1099,7 +1099,7 @@ impl ClientShellState {
                 }))
             }
             KeybindAction::LastPane => {
-                let pane_id = self.previous_pane_id.as_ref()?;
+                let pane_id = self.pane_focus_history.first()?;
                 if Some(pane_id.as_str()) == focused_pane.as_deref()
                     || !snapshot.panes.iter().any(|pane| &pane.pane_id == pane_id)
                 {
