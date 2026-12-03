@@ -913,7 +913,11 @@ pub(crate) struct ClientShellState {
     pub(super) pending_workspace_highlight: Option<PendingWorkspaceHighlight>,
     pub(super) reveal_navigation_workspace: bool,
     pub(super) overlay: Option<ClientShellOverlay>,
-    pub(super) previous_pane_id: Option<String>,
+    /// Panes focused before the current one, most recent first, without repeats.
+    /// Last pane jumps to the first; edge wraps prefer the most recent of ties.
+    pub(super) pane_focus_history: Vec<String>,
+    /// The sidebar is collapsed but shown expanded while keyboard focus is in it.
+    pub(super) sidebar_peek: bool,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
     pub(super) url_click_consumes_until_up: bool,
@@ -1090,7 +1094,8 @@ impl ClientShellState {
             pending_workspace_highlight: None,
             reveal_navigation_workspace: false,
             overlay,
-            previous_pane_id: None,
+            pane_focus_history: Vec::new(),
+            sidebar_peek: false,
             pane_mouse_gesture: None,
             link_hover: None,
             url_click_consumes_until_up: false,
@@ -1287,7 +1292,7 @@ impl ClientShellState {
             .config
             .startup_onboarding
             .then_some(ClientShellOverlay::Onboarding);
-        self.previous_pane_id = None;
+        self.pane_focus_history.clear();
         self.pane_mouse_gesture = None;
         self.link_hover = None;
         self.url_click_consumes_until_up = false;
@@ -1404,7 +1409,14 @@ impl ClientShellState {
             .and_then(|current| current.focused_pane_id.as_ref())
             .filter(|previous| Some(previous.as_str()) != snapshot.focused_pane_id.as_deref())
         {
-            self.previous_pane_id = Some(previous.clone());
+            const PANE_FOCUS_HISTORY_LIMIT: usize = 32;
+            let previous = previous.clone();
+            self.pane_focus_history.retain(|pane_id| {
+                pane_id != &previous
+                    && Some(pane_id.as_str()) != snapshot.focused_pane_id.as_deref()
+            });
+            self.pane_focus_history.insert(0, previous);
+            self.pane_focus_history.truncate(PANE_FOCUS_HISTORY_LIMIT);
         }
         if snapshot_keybindings_changed {
             if let Err(err) = self.config.apply_snapshot_keybindings(
