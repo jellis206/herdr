@@ -84,12 +84,16 @@ pub enum Node {
 pub struct TileLayout {
     root: Node,
     focus: PaneId,
-    /// Pane focused before `focus`, used by `close_focused`. Only a real focus
-    /// move writes it; tree edits go through the target-taking primitives
-    /// (`split_pane`, `close_pane`, unfocused `insert_pane_near`) so internal
-    /// focus excursions never corrupt it.
-    prev_focus: Option<PaneId>,
+    /// Panes focused before `focus`, most recent first, without repeats.
+    /// `close_focused` returns to the first; directional focus prefers the most
+    /// recent of equally near panes. Only a real focus move writes it; tree
+    /// edits go through the target-taking primitives (`split_pane`,
+    /// `close_pane`, unfocused `insert_pane_near`) so internal focus excursions
+    /// never corrupt it.
+    focus_history: Vec<PaneId>,
 }
+
+const FOCUS_HISTORY_LIMIT: usize = 32;
 
 impl TileLayout {
     /// Create a new layout with a single pane (globally unique ID).
@@ -100,7 +104,7 @@ impl TileLayout {
             Self {
                 root: Node::Pane(root_id),
                 focus: root_id,
-                prev_focus: None,
+                focus_history: Vec::new(),
             },
             root_id,
         )
@@ -109,9 +113,19 @@ impl TileLayout {
     /// Move focus, recording the pane being left. No-op when focus is unchanged.
     fn set_focus(&mut self, id: PaneId) {
         if id != self.focus {
-            self.prev_focus = Some(self.focus);
+            let left = self.focus;
+            self.focus_history
+                .retain(|pane| *pane != left && *pane != id);
+            self.focus_history.insert(0, left);
+            self.focus_history.truncate(FOCUS_HISTORY_LIMIT);
             self.focus = id;
         }
+    }
+
+    /// How recently `id` had focus: 0 for the pane focused just before the
+    /// current one, `None` for the current pane or one never focused.
+    pub fn focus_recency(&self, id: PaneId) -> Option<usize> {
+        self.focus_history.iter().position(|pane| *pane == id)
     }
 
     pub fn focused(&self) -> PaneId {
@@ -233,16 +247,19 @@ impl TileLayout {
         } else {
             ids[pos - 1]
         };
-        let new_focus = match self.prev_focus {
-            Some(prev) if prev != target && ids.contains(&prev) => prev,
-            _ => ordered,
-        };
+        let new_focus = self
+            .focus_history
+            .iter()
+            .copied()
+            .find(|prev| *prev != target && ids.contains(prev))
+            .unwrap_or(ordered);
         let placeholder = PaneId::from_raw(0);
         let old = std::mem::replace(&mut self.root, Node::Pane(placeholder));
         if let Some(new_root) = remove_pane(old, target) {
             self.root = new_root;
             self.focus = new_focus;
-            self.prev_focus = None;
+            self.focus_history
+                .retain(|pane| *pane != target && *pane != new_focus && ids.contains(pane));
             true
         } else {
             false
@@ -264,9 +281,7 @@ impl TileLayout {
             return false;
         };
         self.root = new_root;
-        if self.prev_focus == Some(id) {
-            self.prev_focus = None;
-        }
+        self.focus_history.retain(|pane| *pane != id);
         true
     }
 
@@ -353,23 +368,24 @@ impl TileLayout {
     }
 
     /// Reconstruct a layout from a saved tree.
-    /// Reconstruct a layout from a saved tree.
     pub fn from_saved(root: Node, focus: PaneId) -> Self {
         Self {
             root,
             focus,
-            prev_focus: None,
+            focus_history: Vec::new(),
         }
     }
 }
 
 // --- Directional pane navigation ---
 
-/// Find the nearest pane in the given direction from `focused`.
+/// Find the nearest pane in the given direction from `focused`, preferring the
+/// pane `layout` focused most recently among equally near ones.
 pub fn find_in_direction(
     focused: &PaneInfo,
     direction: NavDirection,
     panes: &[PaneInfo],
+    layout: &TileLayout,
 ) -> Option<PaneId> {
     nearest_in_direction(
         focused.rect,
@@ -378,7 +394,7 @@ pub fn find_in_direction(
             .iter()
             .filter(|p| p.id != focused.id)
             .map(|p| (p.id, p.rect)),
-        |_| None,
+        |id| layout.focus_recency(*id),
     )
 }
 
@@ -808,7 +824,7 @@ mod tests {
         assert_eq!(pane_rects(&layout), before);
         assert_eq!(split_snapshot(&layout), splits);
         assert_eq!(layout.focused(), second);
-        assert_eq!(layout.prev_focus, Some(root));
+        assert_eq!(layout.focus_history, [root]);
         assert!(layout.close_focused());
         assert_eq!(layout.focused(), root);
     }
@@ -1225,9 +1241,40 @@ mod tests {
         let panes = vec![focused.clone(), small_overlap_first, larger_overlap_second];
 
         assert_eq!(
-            find_in_direction(&focused, NavDirection::Left, &panes),
+            find_in_direction(&focused, NavDirection::Left, &panes, &sample_layout()),
             Some(pane(3))
         );
+    }
+
+    #[test]
+    fn find_in_direction_prefers_the_pane_focus_came_from() {
+        // pane(1) fills the left; pane(2) has the larger overlap on the right,
+        // but focus last came from pane(3) below it.
+        let mut layout = sample_layout();
+        let area = Rect::new(0, 0, 100, 40);
+        let right = |layout: &TileLayout| {
+            let panes = layout.panes(area);
+            let focused = panes.iter().find(|p| p.is_focused).unwrap();
+            find_in_direction(focused, NavDirection::Right, &panes, layout)
+        };
+        layout.focus_pane(pane(1));
+        assert_eq!(right(&layout), Some(pane(2)));
+
+        layout.focus_pane(pane(3));
+        layout.focus_pane(pane(1));
+        assert_eq!(right(&layout), Some(pane(3)));
+    }
+
+    #[test]
+    fn close_focused_walks_back_through_focus_history() {
+        let mut layout = sample_layout();
+        for id in [pane(3), pane(4), pane(1)] {
+            layout.focus_pane(id);
+        }
+        assert!(layout.close_focused());
+        assert_eq!(layout.focused(), pane(4));
+        assert!(layout.close_focused());
+        assert_eq!(layout.focused(), pane(3));
     }
 
     #[test]
