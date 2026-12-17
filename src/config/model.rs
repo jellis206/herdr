@@ -967,6 +967,8 @@ pub struct UiConfig {
     /// Pane focus keys go to nvim/fzf first so nvim-herdr-navigator can move
     /// between its windows and herdr panes. Default: false.
     pub nvim_aware_focus: bool,
+    /// Focus a pane when the mouse pointer moves into it. Default: false.
+    pub focus_follows_mouse: bool,
     /// Ask for a workspace name before interactive creation. Default: false.
     pub prompt_new_workspace_name: bool,
     /// Draw borders around split panes. auto draws them only for split panes,
@@ -1218,6 +1220,7 @@ impl Default for UiConfig {
             confirm_close: true,
             prompt_new_tab_name: true,
             nvim_aware_focus: false,
+            focus_follows_mouse: false,
             prompt_new_workspace_name: false,
             pane_borders: PaneBordersConfig::Auto,
             pane_outer_borders: true,
@@ -1768,6 +1771,18 @@ copy_on_select = false
 "#;
         let config: Config = toml::from_str(toml).unwrap();
         assert!(!config.ui.copy_on_select);
+    }
+
+    #[test]
+    fn focus_follows_mouse_default_off_and_parse() {
+        assert!(!Config::default().ui.focus_follows_mouse);
+
+        let toml = r#"
+[ui]
+focus_follows_mouse = true
+"#;
+        let config: Config = toml::from_str(toml).unwrap();
+        assert!(config.ui.focus_follows_mouse);
     }
 
     #[test]

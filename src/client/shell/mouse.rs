@@ -683,6 +683,7 @@ impl ClientShellState {
     pub(super) fn handle_mouse(&mut self, mouse: MouseEvent, outcome: &mut ClientShellInput) {
         self.update_link_hover(mouse, outcome);
         let point = (mouse.column, mouse.row);
+        let previous_point = self.pointer.replace(point);
         if self.mode == ClientShellMode::Navigate
             && self.workspace_preview_action_blocked()
             && self.overlay.is_none()
@@ -2308,6 +2309,7 @@ impl ClientShellState {
             MouseEventKind::Up(MouseButton::Left | MouseButton::Middle)
             | MouseEventKind::Drag(MouseButton::Left | MouseButton::Middle) => {}
             MouseEventKind::Moved => {
+                self.focus_pane_entered_by_pointer(previous_point, point, outcome);
                 if let Some(hit) = self
                     .hits
                     .panes
@@ -2342,6 +2344,48 @@ impl ClientShellState {
             }
             _ => {}
         }
+    }
+
+    /// Focus-follows-mouse: focuses the pane the pointer just crossed into.
+    /// A pointer that was already over that pane changes nothing, so a focus
+    /// moved by keyboard is not taken back by a pointer resting elsewhere.
+    /// Both points are looked up in the current layout, so a layout that
+    /// changed under a still pointer is not a crossing either.
+    fn focus_pane_entered_by_pointer(
+        &mut self,
+        previous: Option<(u16, u16)>,
+        point: (u16, u16),
+        outcome: &mut ClientShellInput,
+    ) {
+        if !self.config.focus_follows_mouse
+            || self.mode != ClientShellMode::Terminal
+            || self.chrome_drag.is_some()
+            || self.pane_mouse_gesture.is_some()
+        {
+            return;
+        }
+        let Some(previous) = previous else {
+            return;
+        };
+        let pane_at = |point| {
+            self.hits
+                .panes
+                .iter()
+                .find(|hit| super::contains(hit.rect, point))
+                .map(|hit| hit.pane_id.as_str())
+        };
+        let Some(entered) = pane_at(point) else {
+            return;
+        };
+        if pane_at(previous) == Some(entered) || self.focused_pane_id().as_deref() == Some(entered)
+        {
+            return;
+        }
+        let pane_id = entered.to_owned();
+        self.push_endpoint_method(
+            crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget { pane_id }),
+            outcome,
+        );
     }
 
     fn pane_mouse_position(&self, hit: &PaneHit, mouse: MouseEvent) -> ClientMousePosition {
