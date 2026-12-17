@@ -41,6 +41,7 @@ pub(crate) struct ClientShellConfig {
     pub(super) keybinding_source: ClientShellKeybindingSource,
     pub(super) prompt_new_tab_name: bool,
     pub(super) nvim_aware_focus: bool,
+    pub(super) focus_follows_mouse: bool,
     pub(super) prompt_new_workspace_name: bool,
     pub(super) confirm_close: bool,
     pub(super) mouse_capture: bool,
@@ -919,6 +920,9 @@ pub(crate) struct ClientShellState {
     /// The sidebar is collapsed but shown expanded while keyboard focus is in it.
     pub(super) sidebar_peek: bool,
     pub(super) pane_mouse_gesture: Option<ClientPaneMouseGesture>,
+    /// Where the last mouse event was, so focus-follows-mouse can tell a
+    /// pointer crossing into a pane from one that was already resting there.
+    pub(super) pointer: Option<(u16, u16)>,
     pub(super) link_hover: Option<super::link_hover::LinkHover>,
     pub(super) url_click_consumes_until_up: bool,
     /// The host terminal reports key releases (Kitty event types), so text
@@ -1097,6 +1101,7 @@ impl ClientShellState {
             pane_focus_history: Vec::new(),
             sidebar_peek: false,
             pane_mouse_gesture: None,
+            pointer: None,
             link_hover: None,
             url_click_consumes_until_up: false,
             host_reports_key_releases: false,
